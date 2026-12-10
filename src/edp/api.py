@@ -4,6 +4,7 @@ GET  /intensity?area=DK1&start=...&end=...   hourly intensity with quality label
 GET  /quality                                 flag counts for the stored run
 POST /scope2?area=DK1                         upload a site CSV, get location-based scope 2
 GET  /dashboard                               the static HTML report of the last run
+GET  /health                                  liveness, the deployed version and whether data is loaded
 """
 
 from __future__ import annotations
@@ -19,7 +20,15 @@ from edp import pipeline, scope2, store, validate
 DB_PATH = os.environ.get("EDP_DB", pipeline.Settings().db_path)
 REPORT_DIR = Path(os.environ.get("EDP_REPORT_DIR", pipeline.Settings().report_dir))
 
+# Set at image build time to the git commit SHA, so a smoke test can check which build is live.
+APP_VERSION = os.environ.get("APP_VERSION", "dev")
+
 app = FastAPI(title="Energy data pipeline", version="0.1.0")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "version": APP_VERSION, "data_loaded": Path(DB_PATH).exists()}
 
 
 def _engine():

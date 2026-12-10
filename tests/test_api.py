@@ -44,3 +44,9 @@ def test_scope2_bad_upload(client):
 
 def test_dashboard(client):
     assert client.get("/dashboard").status_code == 200
+
+
+def test_health_reports_version(client, monkeypatch):
+    monkeypatch.setattr(api, "APP_VERSION", "abc123")
+    body = client.get("/health").json()
+    assert body == {"status": "ok", "version": "abc123", "data_loaded": True}
