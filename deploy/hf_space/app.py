@@ -27,11 +27,19 @@ if not Path(os.environ["EDP_DB"]).exists():
     )
 
 import gradio as gr  # noqa: E402
+import spaces  # noqa: E402  (preinstalled on Hugging Face)
 import uvicorn  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 
 from edp import api  # noqa: E402
 from edp.rag.answer import answer  # noqa: E402
+
+
+# The free Gradio tier on Hugging Face is ZeroGPU, which only starts an app that
+# declares at least one GPU function. The app runs on CPU and never calls this.
+@spaces.GPU
+def _declare_gpu() -> int:
+    return 0
 
 
 def ask(question: str) -> str:

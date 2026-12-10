@@ -10,13 +10,17 @@ url="${1%/}"
 expected="${2:-}"
 deadline=$(( $(date +%s) + ${SMOKE_TIMEOUT:-120} ))
 
-field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
+# Prints a field of a JSON body, or nothing if the body is not JSON (a host can
+# answer 200 with an HTML error page while the app is starting).
+field() { python3 -c 'import json,sys
+try: print(json.loads(sys.argv[1])[sys.argv[2]])
+except Exception: pass' "$1" "$2"; }
 
 while :; do
   if body=$(curl -fsS --max-time 10 "$url/health" 2>/dev/null); then
     version=$(field "$body" version)
-    [ -z "$expected" ] || [ "$version" = "$expected" ] && break
-    echo "waiting: live version is $version, expecting $expected"
+    if [ -n "$version" ] && { [ -z "$expected" ] || [ "$version" = "$expected" ]; }; then break; fi
+    echo "waiting: live version is '${version:-not answering with JSON}', expecting $expected"
   else
     echo "waiting: $url/health not answering yet"
   fi
