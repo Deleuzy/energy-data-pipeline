@@ -44,8 +44,10 @@ def _declare_gpu() -> int:
 def ask(question: str) -> str:
     hits = api.get_retriever().search(question, k=4)
     result = answer(question, hits)
-    sources = "\n".join(f"[{c['n']}] {c['title']}, {c['section']}: {c['url']}" for c in result["citations"])
-    return f"{result['answer']}\n\nSources:\n{sources}"
+    sources = "\n\n".join(
+        f"[{c['n']}] {c['title']}, {c['section']}\n{c['url']}\n{c['text'][:400]}" for c in result["citations"]
+    )
+    return f"{result['answer']}\n\n{sources}"
 
 
 with gr.Blocks(title="Energinet data docs") as demo:
@@ -53,7 +55,7 @@ with gr.Blocks(title="Energinet data docs") as demo:
                 "API: /health, /intensity, /quality, /dashboard, POST /ask. "
                 "Source: github.com/Deleuzy/energy-data-pipeline")
     q = gr.Textbox(label="Question (Danish or English)")
-    out = gr.Textbox(label="Answer", lines=10)
+    out = gr.Textbox(label="Answer and sources", lines=18)
     q.submit(ask, q, out)
     gr.Button("Ask").click(ask, q, out)
 
