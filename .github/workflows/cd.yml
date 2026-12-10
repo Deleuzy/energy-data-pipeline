@@ -5,20 +5,16 @@ name: CD
 # gets the exact same image, but only after a person approves it in the
 # "production" GitHub environment (required reviewer).
 #
-# Deploy target:
-#   * Azure Container Apps when the repository variable AZURE_CLIENT_ID is set
-#     (see infra/README.md). Login uses GitHub OIDC, so no password is stored.
+# Deploy target (.github/actions/deploy):
+#   * Hugging Face Spaces edp-staging and edp-production (free CPU, no payment
+#     card) when the repository secret HF_TOKEN and variable HF_USER are set.
 #   * Otherwise the image is started on the GitHub runner and smoke tested
-#     there, and production means moving the :production tag in GHCR.
+#     there. After its smoke test passes, production also moves the :production tag in GHCR.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: cd-main
-  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/deleuzy/energy-data-pipeline
@@ -36,6 +32,14 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dagster,dev]"
       - run: pytest -q
+      # Retrieval quality gate for the RAG endpoint: the pipeline stops if
+      # hit rate or MRR on rag/eval_questions.jsonl drops.
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -e ".[rag]"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-e5-small
+      - run: edp rag-eval --mode all --k 4 --min-hit-rate 0.9 --min-mrr 0.8
 
   build:
     needs: test
@@ -67,13 +71,15 @@ jobs:
   staging:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: staging
+      cancel-in-progress: false
     environment:
       name: staging
       url: ${{ steps.deploy.outputs.url }}
     permissions:
       contents: read
       packages: read
-      id-token: write
     steps:
       - uses: actions/checkout@v4
       - id: deploy
@@ -81,10 +87,9 @@ jobs:
         with:
           environment: staging
           image: ${{ env.IMAGE }}:${{ needs.build.outputs.tag }}
-          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          azure-resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          hf-token: ${{ secrets.HF_TOKEN }}
+          hf-user: ${{ vars.HF_USER }}
+          groq-api-key: ${{ secrets.GROQ_API_KEY }}
           registry-password: ${{ secrets.GITHUB_TOKEN }}
       - name: Smoke test staging
         run: scripts/smoke_test.sh "${{ steps.deploy.outputs.url }}" "${{ github.sha }}"
@@ -103,7 +108,6 @@ jobs:
     permissions:
       contents: write   # to push the prod-* git tag that records what is live
       packages: write   # to move the :production image tag
-      id-token: write
     steps:
       - uses: actions/checkout@v4
       - id: deploy
@@ -111,13 +115,15 @@ jobs:
         with:
           environment: production
           image: ${{ env.IMAGE }}:${{ needs.build.outputs.tag }}
-          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          azure-resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          hf-token: ${{ secrets.HF_TOKEN }}
+          hf-user: ${{ vars.HF_USER }}
+          groq-api-key: ${{ secrets.GROQ_API_KEY }}
           registry-password: ${{ secrets.GITHUB_TOKEN }}
       - name: Smoke test production
         run: scripts/smoke_test.sh "${{ steps.deploy.outputs.url }}" "${{ github.sha }}"
+      - name: Mark as live (:production tag in GHCR)
+        run: |
+          docker buildx imagetools create -t "${IMAGE}:production" "${IMAGE}:${{ needs.build.outputs.tag }}"
       - name: Record the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

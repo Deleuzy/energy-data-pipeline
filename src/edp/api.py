@@ -5,15 +5,18 @@ GET  /quality                                 flag counts for the stored run
 POST /scope2?area=DK1                         upload a site CSV, get location-based scope 2
 GET  /dashboard                               the static HTML report of the last run
 GET  /health                                  liveness, the deployed version and whether data is loaded
+POST /ask      {"question": "..."}            RAG over Energi Data Service docs, answer with citations
 """
 
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from edp import pipeline, scope2, store, validate
 
@@ -23,7 +26,16 @@ REPORT_DIR = Path(os.environ.get("EDP_REPORT_DIR", pipeline.Settings().report_di
 # Set at image build time to the git commit SHA, so a smoke test can check which build is live.
 APP_VERSION = os.environ.get("APP_VERSION", "dev")
 
-app = FastAPI(title="Energy data pipeline", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app):
+    # Load the embedding model and index at start, not on the first question.
+    if os.environ.get("EDP_RAG_WARM") == "1":
+        get_retriever()
+    yield
+
+
+app = FastAPI(title="Energy data pipeline", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -79,3 +91,46 @@ def dashboard():
     if not path.exists():
         raise HTTPException(404, "No dashboard yet. Run `edp run` first.")
     return FileResponse(path)
+
+
+# ---- RAG -------------------------------------------------------------------
+
+_retriever = None
+
+
+def get_retriever():
+    """Built on first use. Dense + BM25 when the [rag] extra is installed, else BM25 only."""
+    global _retriever
+    if _retriever is None:
+        from edp.rag.retrieve import Retriever, load_chunks
+
+        chunks = load_chunks(os.environ.get("EDP_RAG_CORPUS") or _default_corpus())
+        try:
+            from edp.rag.retrieve import e5_embedder
+
+            _retriever = Retriever(chunks, *e5_embedder())
+        except ImportError:
+            _retriever = Retriever(chunks)
+    return _retriever
+
+
+def _default_corpus():
+    from edp.rag.retrieve import CORPUS_DIR
+
+    return CORPUS_DIR
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+    k: int = Field(4, ge=1, le=8)
+
+
+@app.post("/ask")
+def ask(req: AskRequest):
+    from edp.rag.answer import answer
+
+    retriever = get_retriever()
+    hits = retriever.search(req.question, k=req.k)
+    result = answer(req.question, hits)
+    result["retrieval"] = "hybrid" if retriever.index is not None else "bm25"
+    return result

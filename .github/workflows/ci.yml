@@ -18,3 +18,20 @@ jobs:
       - run: pip install -e ".[dagster,dev]"
       # Tests are offline: they read a small real slice saved in tests/fixtures/raw.
       - run: pytest -q
+
+  rag-eval:
+    # Retrieval quality gate for POST /ask: fails if hybrid hit rate (top 4)
+    # drops below 0.9 or MRR below 0.8 on rag/eval_questions.jsonl.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[rag]"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-e5-small
+      - run: edp rag-eval --mode all --k 4 --min-hit-rate 0.9 --min-mrr 0.8

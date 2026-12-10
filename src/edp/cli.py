@@ -32,6 +32,13 @@ def main(argv: list[str] | None = None) -> None:
     serve = sub.add_parser("serve", help="start the FastAPI app")
     serve.add_argument("--port", type=int, default=8000)
 
+    ev = sub.add_parser("rag-eval", help="retrieval eval of the RAG endpoint; exits 1 below the thresholds")
+    ev.add_argument("--mode", default="hybrid", choices=["bm25", "dense", "hybrid", "all"])
+    ev.add_argument("--k", type=int, default=4)
+    ev.add_argument("--min-hit-rate", type=float, default=0.0)
+    ev.add_argument("--min-mrr", type=float, default=0.0)
+    ev.add_argument("--out", help="write the full result as JSON")
+
     a = p.parse_args(argv)
     if a.cmd == "run":
         s = pipeline.Settings(a.start, a.end, a.db, a.cache_dir, a.report_dir, a.site_csv, a.site_area, a.offline, a.refresh)
@@ -47,6 +54,35 @@ def main(argv: list[str] | None = None) -> None:
         import uvicorn
 
         uvicorn.run("edp.api:app", port=a.port)
+    elif a.cmd == "rag-eval":
+        raise SystemExit(_rag_eval(a))
+
+
+def _rag_eval(a) -> int:
+    from edp.rag.evaluate import evaluate, load_questions
+    from edp.rag.retrieve import Retriever, e5_embedder, load_chunks
+
+    chunks, questions = load_chunks(), load_questions()
+    retriever = Retriever(chunks) if a.mode == "bm25" else Retriever(chunks, *e5_embedder())
+    modes = ["bm25", "dense", "hybrid"] if a.mode == "all" else [a.mode]
+    results = [evaluate(retriever, questions, k=a.k, mode=m) for m in modes]
+    print(f"{len(questions)} questions, {len(chunks)} chunks, top {a.k}")
+    print(f"{'mode':8} {'hit rate':>8} {'MRR':>6} {'Danish':>7} {'English':>8}")
+    for r in results:
+        print(f"{r['mode']:8} {r['hit_rate']:8.2f} {r['mrr']:6.2f} {r['hit_rate_da']:7.2f} {r['hit_rate_en']:8.2f}")
+    for row in results[-1]["rows"]:
+        if not row["hit"]:
+            print(f"MISS ({results[-1]['mode']}): {row['question']} -> {row['top']}")
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump(results, f, ensure_ascii=False, indent=2)
+    last = results[-1]
+    if last["hit_rate"] < a.min_hit_rate or last["mrr"] < a.min_mrr:
+        print(f"FAIL: {last['mode']} hit rate {last['hit_rate']:.2f} (min {a.min_hit_rate}), "
+              f"MRR {last['mrr']:.2f} (min {a.min_mrr})")
+        return 1
+    print("OK")
+    return 0
 
 
 if __name__ == "__main__":

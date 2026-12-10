@@ -1,29 +1,26 @@
 name: Deploy
 description: >
   Deploy one image tag to staging or production and return the URL to smoke
-  test. Azure Container Apps when azure-client-id is set, otherwise the image
-  runs on the GitHub runner (and for production the :production tag in GHCR is
-  moved to this image).
+  test. Hugging Face Spaces when hf-token is set (free, no payment card),
+  otherwise the image runs on the GitHub runner.
 
 inputs:
   environment:
     required: true
   image:
     required: true
-  azure-client-id:
+  hf-token:
     default: ""
-  azure-tenant-id:
+  hf-user:
     default: ""
-  azure-subscription-id:
-    default: ""
-  azure-resource-group:
+  groq-api-key:
     default: ""
   registry-password:
     required: true
 
 outputs:
   url:
-    value: ${{ steps.azure.outputs.url || steps.runner.outputs.url }}
+    value: ${{ steps.hf.outputs.url || steps.runner.outputs.url }}
 
 runs:
   using: composite
@@ -34,36 +31,29 @@ runs:
         username: ${{ github.actor }}
         password: ${{ inputs.registry-password }}
 
-    # ---- Azure Container Apps -------------------------------------------
-    - if: inputs.azure-client-id != ''
-      uses: azure/login@v2
+    # ---- Hugging Face Spaces ----------------------------------------------
+    - if: inputs.hf-token != ''
+      uses: actions/setup-python@v5
       with:
-        client-id: ${{ inputs.azure-client-id }}
-        tenant-id: ${{ inputs.azure-tenant-id }}
-        subscription-id: ${{ inputs.azure-subscription-id }}
-    - if: inputs.azure-client-id != ''
-      id: azure
+        python-version: "3.12"
+    - if: inputs.hf-token != ''
+      id: hf
       shell: bash
+      env:
+        HF_TOKEN: ${{ inputs.hf-token }}
+        GROQ_API_KEY: ${{ inputs.groq-api-key }}
       run: |
-        app="edp-${{ inputs.environment }}"
-        sha="${{ inputs.image }}"; sha="${sha##*:sha-}"
-        # A new revision per release; the old one stays available for rollback.
-        az containerapp update -n "$app" -g "${{ inputs.azure-resource-group }}" \
-          --image "${{ inputs.image }}" --revision-suffix "r${sha:0:7}-${{ github.run_attempt }}" -o none
-        fqdn=$(az containerapp show -n "$app" -g "${{ inputs.azure-resource-group }}" \
-          --query properties.configuration.ingress.fqdn -o tsv)
-        echo "url=https://$fqdn" >> "$GITHUB_OUTPUT"
+        pip install -q "huggingface_hub>=0.25"
+        url=$(python scripts/deploy_hf_space.py --space "${{ inputs.hf-user }}/edp-${{ inputs.environment }}" \
+              --image "${{ inputs.image }}" | tail -n1)
+        echo "url=$url" >> "$GITHUB_OUTPUT"
+        # The Space builds from the new Dockerfile; the smoke test waits for it.
+        echo "SMOKE_TIMEOUT=900" >> "$GITHUB_ENV"
 
-    # ---- No cloud: run the image on the runner ----------------------------
-    - if: inputs.azure-client-id == ''
+    # ---- No hosting configured: run the image on the runner ---------------
+    - if: inputs.hf-token == ''
       id: runner
       shell: bash
       run: |
-        docker pull "${{ inputs.image }}"
-        if [ "${{ inputs.environment }}" = "production" ]; then
-          # Production in this mode is the :production pointer in the registry.
-          image="${{ inputs.image }}"
-          docker buildx imagetools create -t "${image%:*}:production" "$image"
-        fi
         docker run -d --name edp -p 8000:8000 "${{ inputs.image }}"
         echo "url=http://localhost:8000" >> "$GITHUB_OUTPUT"

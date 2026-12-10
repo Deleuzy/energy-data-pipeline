@@ -177,9 +177,10 @@ Tests (offline, no network):
 .venv/bin/pytest -q
 ```
 
-28 tests cover the fetch cache and pagination, each validation rule, the declared
+37 tests cover the fetch cache and pagination, each validation rule, the declared
 method filter, the scope 2 maths, the full pipeline on the saved real slice, the Dagster
-assets and the API (including `/health`). They pass on Python 3.11 (pandas 2.3) and 3.12 (pandas 3.0). GitHub Actions runs
+assets, the API (including `/health`) and the RAG endpoint (chunking, BM25,
+fusion, `/ask` with and without a model). They pass on Python 3.11 (pandas 2.3) and 3.12 (pandas 3.0). GitHub Actions runs
 them on both versions (`.github/workflows/ci.yml`).
 
 Docker: `docker build -t edp . && docker run -p 8000:8000 edp` serves the API at
@@ -199,7 +200,8 @@ to `main` it takes the change all the way to production, with one human decision
 
 The steps of one CD run:
 
-1. **Test.** The test suite runs again on the merged code.
+1. **Test.** The test suite runs again on the merged code, and the RAG retrieval
+   eval must stay above its thresholds (see below).
 2. **Build once.** A Docker image is built and pushed to GitHub Container Registry
    as `ghcr.io/deleuzy/energy-data-pipeline:sha-<git sha>`. The tag is the commit,
    so it never changes meaning. Staging and production get this same image; it is
@@ -207,13 +209,15 @@ The steps of one CD run:
 3. **Staging.** The image is deployed to the `staging` environment.
 4. **Smoke test.** `scripts/smoke_test.sh` waits for the app, checks that
    `/health` reports the expected git SHA (so we know the new build is really the
-   one answering), and that `/intensity`, `/quality` and `/dashboard` work. If it
-   fails, the run stops and production is not touched.
+   one answering), that `/intensity`, `/quality` and `/dashboard` work, and that
+   `/ask` cites the right dataset for a known question. If it fails, the run stops
+   and production is not touched.
 5. **Approval.** The `production` job uses a GitHub environment with a required
    reviewer. The run waits until a person presses Approve in the Actions tab.
 6. **Production.** The same image is deployed to production and smoke tested.
-7. **Record.** A git tag `prod-<UTC time>` is put on the commit that is now live.
-   The `prod-*` tags are the production history.
+7. **Record.** Only after that smoke test passes, the image gets the `:production`
+   tag in GHCR and a git tag `prod-<UTC time>` is put on the commit that is now
+   live. The `prod-*` tags are the production history.
 
 **Rollback** is one command, from a laptop with `gh` logged in:
 
@@ -230,19 +234,77 @@ to a specific release.
 **Where it runs, honestly.** The deploy step (`.github/actions/deploy`) has two
 targets:
 
-- **Now: no cloud.** Staging and production smoke tests run the image on the
-  GitHub runner, and "production" means the `:production` tag in GHCR, which the
-  approved release moves to its image. Anyone can run the production build with
-  `docker run -p 8000:8000 ghcr.io/deleuzy/energy-data-pipeline:production`.
-  There is no always on server.
-- **Ready, not switched on: Azure Container Apps.** `infra/main.bicep` and
-  `infra/setup_azure.sh` create a staging and a production app (scale to zero)
-  and an identity that GitHub Actions logs in as through OIDC, so no password is
-  stored. When the repository variable `AZURE_CLIENT_ID` is set, the same
-  workflow deploys to Azure instead. See `infra/README.md`.
+- **Hugging Face Spaces** (free CPU, no payment card), used when the repository
+  secret `HF_TOKEN` and variable `HF_USER` are set. `scripts/deploy_hf_space.py`
+  writes a one line Dockerfile, `FROM ghcr.io/...:sha-<commit>`, into the Spaces
+  `edp-staging` and `edp-production`, so each Space runs exactly the tested image.
+- **The GitHub runner**, when no Hugging Face token is set. The smoke tests then
+  start the image on the runner itself, and there is no always on server.
 
-No secrets are kept in the repository: pushing images uses the workflow's own
-short lived `GITHUB_TOKEN`, and Azure would use OIDC.
+In both cases a passing production release moves the `:production` tag, so
+`docker run -p 8000:8000 ghcr.io/deleuzy/energy-data-pipeline:production` runs
+what is live. No secrets are kept in the repository: images are pushed with the
+workflow's own short lived `GITHUB_TOKEN`, and the Hugging Face and Groq keys are
+GitHub repository secrets. Hugging Face pulls the image from GHCR, so the GHCR
+package must be public. One known gap: if two releases wait for approval and the
+older one is approved last, it becomes live; approve the newest run, or roll
+forward with `scripts/rollback.sh <sha>`.
+
+## Ask the documentation (RAG)
+
+`POST /ask` answers questions about Energinet's datasets, in Danish or English,
+with numbered citations that link to the source page.
+
+```bash
+curl -X POST localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "Hvor lang forsinkelse har afregningsdata for produktion og forbrug?"}'
+```
+
+- **Corpus.** The public documentation of 12 Energi Data Service datasets
+  (description, comments, cautions, column definitions), downloaded from
+  `api.energidataservice.dk/meta/dataset/<name>` by `rag/build_corpus.py` and
+  saved in `rag/corpus/`. It is cut into 74 chunks: one per section, and the
+  column lists in groups of six.
+- **Retrieval.** Hybrid: BM25 for exact words such as dataset and column names,
+  and dense vectors from `intfloat/multilingual-e5-small` in a FAISS index, so a
+  Danish question finds an English passage. The two rankings are merged with
+  reciprocal rank fusion. No re-ranker: the eval below did not need one.
+- **Answer.** With `GROQ_API_KEY` set, a free Groq model (`llama-3.1-8b-instant`)
+  writes a short answer from the retrieved chunks only and cites them as [1], [2].
+  Without a key the endpoint returns the passages and says that no model was used
+  (`"mode": "retrieval_only"`).
+- **Eval.** `rag/eval_questions.jsonl` has 17 questions (8 Danish, 9 English),
+  each with the dataset that holds the answer. A question counts as a hit when a
+  chunk from that dataset is in the top 4. `edp rag-eval --mode all` gives:
+
+  | Retrieval | Hit rate (top 4) | MRR | Danish | English |
+  |---|---|---|---|---|
+  | BM25 only | 0.88 | 0.80 | 0.75 | 1.00 |
+  | Dense only | 1.00 | 0.90 | 1.00 | 1.00 |
+  | Hybrid | 1.00 | 0.96 | 1.00 | 1.00 |
+
+  BM25 alone misses Danish questions because the documentation is in English;
+  the dense model bridges the languages. CI and CD run this eval and stop the
+  pipeline if hybrid hit rate falls below 0.9 or MRR below 0.8. The questions
+  were written by me after reading the corpus, so the numbers show the pipeline
+  works and catches regressions; they are not a measure of quality on unseen
+  questions. The eval checks retrieval only, because generation would need an
+  LLM key in CI.
+
+## How this maps to Azure
+
+The role I built this for uses Azure. I left Azure out so that the project runs
+without a paid account. Each piece has a direct Azure counterpart:
+
+| Here | Azure |
+|---|---|
+| Hugging Face Spaces running the GHCR image | Azure Container Apps (scale to zero) |
+| GitHub Container Registry | Azure Container Registry |
+| FAISS index plus BM25 with rank fusion | Azure AI Search (vector plus keyword, hybrid with RRF) |
+| multilingual-e5-small embeddings | Azure OpenAI embeddings (text-embedding-3-small) |
+| Groq `llama-3.1-8b-instant` | Azure OpenAI chat model, via Azure AI Foundry |
+| GitHub repository secrets | Azure Key Vault, and GitHub OIDC federated login instead of a stored key |
+| GitHub environments with a required reviewer | the same, or Azure DevOps environment approvals |
 
 ## Limitations
 

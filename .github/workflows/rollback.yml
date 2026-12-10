@@ -31,7 +31,6 @@ jobs:
     permissions:
       contents: write
       packages: write
-      id-token: write
     steps:
       - uses: actions/checkout@v4
       - name: Check the version
@@ -42,13 +41,15 @@ jobs:
         with:
           environment: production
           image: ${{ env.IMAGE }}:sha-${{ inputs.version }}
-          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          azure-resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          hf-token: ${{ secrets.HF_TOKEN }}
+          hf-user: ${{ vars.HF_USER }}
+          groq-api-key: ${{ secrets.GROQ_API_KEY }}
           registry-password: ${{ secrets.GITHUB_TOKEN }}
       - name: Smoke test production
         run: scripts/smoke_test.sh "${{ steps.deploy.outputs.url }}" "${{ inputs.version }}"
+      - name: Mark as live (:production tag in GHCR)
+        run: |
+          docker buildx imagetools create -t "${IMAGE}:production" "${IMAGE}:sha-${{ inputs.version }}"
       - name: Record the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

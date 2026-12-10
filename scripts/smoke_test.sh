@@ -1,28 +1,40 @@
 #!/usr/bin/env bash
 # Smoke test a running deployment.
 #   scripts/smoke_test.sh <base_url> [expected_version]
-# Waits up to 90 seconds for the app to answer (a scaled-to-zero app needs a
-# cold start), then checks that the right build is live and the API works.
+# Waits until /health answers with the expected version (a new release can take
+# minutes to build and start on Hugging Face; the old one may answer meanwhile),
+# then checks the data API and the RAG endpoint. Wait limit: SMOKE_TIMEOUT
+# seconds, default 120.
 set -euo pipefail
 url="${1%/}"
 expected="${2:-}"
+deadline=$(( $(date +%s) + ${SMOKE_TIMEOUT:-120} ))
 
-for i in $(seq 1 30); do
-  if body=$(curl -fsS --max-time 5 "$url/health" 2>/dev/null); then break; fi
-  [ "$i" = 30 ] && { echo "FAIL: $url/health did not answer in 90 s"; exit 1; }
-  sleep 3
+field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
+
+while :; do
+  if body=$(curl -fsS --max-time 10 "$url/health" 2>/dev/null); then
+    version=$(field "$body" version)
+    [ -z "$expected" ] || [ "$version" = "$expected" ] && break
+    echo "waiting: live version is $version, expecting $expected"
+  else
+    echo "waiting: $url/health not answering yet"
+  fi
+  [ "$(date +%s)" -lt "$deadline" ] || { echo "FAIL: expected version not live within ${SMOKE_TIMEOUT:-120} s"; exit 1; }
+  sleep 10
 done
 echo "health: $body"
-
-version=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$body")
-loaded=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data_loaded"])' "$body")
-if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
-  echo "FAIL: live version is $version, expected $expected"; exit 1
-fi
-[ "$loaded" = "True" ] || { echo "FAIL: no data loaded"; exit 1; }
+[ "$(field "$body" data_loaded)" = "True" ] || { echo "FAIL: no data loaded"; exit 1; }
 
 hours=$(curl -fsS "$url/intensity?area=DK1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hours"])')
 [ "$hours" -gt 0 ] || { echo "FAIL: /intensity returned no hours"; exit 1; }
 curl -fsS -o /dev/null "$url/quality"
 curl -fsS -o /dev/null "$url/dashboard"
-echo "OK: version $version, $hours hours of DK1 intensity, /quality and /dashboard answer"
+
+# RAG: a known question must come back with a citation from the right dataset.
+top=$(curl -fsS --max-time 120 -X POST "$url/ask" -H 'content-type: application/json' \
+      -d '{"question": "When is the CO2 emission prognosis for the next day released?"}' \
+      | python3 -c 'import json,sys; b=json.load(sys.stdin); print(b["citations"][0]["dataset"], b["mode"], b["retrieval"])')
+read -r dataset mode retrieval <<< "$top"
+[ "$dataset" = "CO2EmisProg" ] || { echo "FAIL: /ask top source is $dataset, expected CO2EmisProg"; exit 1; }
+echo "OK: version $version, $hours hours of DK1 intensity, /quality, /dashboard, /ask ($retrieval retrieval, $mode) answer"

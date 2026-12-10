@@ -1,0 +1,17 @@
+{"lang": "en", "question": "How is the CO2 emission in CO2Emis calculated for power plants under 10 MW?", "expected_datasets": ["CO2Emis"]}
+{"lang": "da", "question": "Hvilken metode bruges til at fordele brændsel mellem el og varme i CO2 beregningen?", "expected_datasets": ["CO2Emis", "CO2EmisProg", "DeclarationGridEmission", "DeclarationProduction"]}
+{"lang": "en", "question": "When is the CO2 emission prognosis for the next day normally released?", "expected_datasets": ["CO2EmisProg"]}
+{"lang": "da", "question": "Hvor mange timer frem dækker en opdatering af CO2 prognosen mindst?", "expected_datasets": ["CO2EmisProg"]}
+{"lang": "en", "question": "Which dataset should I use for hourly grid emissions including distribution, excluding self consumption?", "expected_datasets": ["DeclarationGridEmission"]}
+{"lang": "da", "question": "Hvad betyder TFactor og DFactor i deklarationen af netudledning?", "expected_datasets": ["DeclarationGridEmission"]}
+{"lang": "en", "question": "Can the production declaration be used for green accounting?", "expected_datasets": ["DeclarationProduction"]}
+{"lang": "da", "question": "Hvor lang forsinkelse har afregningsdata for produktion og forbrug?", "expected_datasets": ["ProductionConsumptionSettlement"]}
+{"lang": "en", "question": "When is settlement data normally 99.9 percent correct?", "expected_datasets": ["ProductionConsumptionSettlement"]}
+{"lang": "en", "question": "How is the Day-Ahead price in DKK calculated from the EUR price?", "expected_datasets": ["DayAheadPrices", "Elspotprices"]}
+{"lang": "da", "question": "Hvilket datasæt skal jeg bruge for spotpriser efter september 2025?", "expected_datasets": ["DayAheadPrices", "Elspotprices"]}
+{"lang": "en", "question": "Is the solar power in the realtime production data reliable at night?", "expected_datasets": ["PowerSystemRightNow", "ElectricityProdex5MinRealtime"]}
+{"lang": "da", "question": "Hvornår offentliggøres day-ahead prognosen for vind og sol?", "expected_datasets": ["Forecasts_Hour"]}
+{"lang": "en", "question": "How is the hourly wind forecast value from 14:00 to 15:00 calculated from the 5 minute values?", "expected_datasets": ["Forecasts_Hour"]}
+{"lang": "da", "question": "Hvilket datasæt har erstattet Electricity Balance Non-Validated?", "expected_datasets": ["ElectricityBalanceNonv"]}
+{"lang": "en", "question": "Where can I find capacity auction data for the Germany interconnector after 2022?", "expected_datasets": ["CapacityAuctionDK1"]}
+{"lang": "da", "question": "Er udvekslingen mellem Bornholm og SE4 med i udvekslingen fra DK2 til Sverige?", "expected_datasets": ["ElectricityProdex5MinRealtime"]}

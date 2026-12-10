@@ -13,11 +13,15 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.27",
     "python-multipart>=0.0.9",
+    "rank-bm25>=0.2.2",
 ]
 
 [project.optional-dependencies]
 dagster = ["dagster>=1.8", "dagster-webserver>=1.8"]
 dev = ["pytest>=8", "httpx>=0.27"]
+# Dense retrieval for the RAG endpoint. On Linux install torch from the CPU
+# index first (see Dockerfile), or pip pulls the large CUDA build.
+rag = ["sentence-transformers>=3.0", "faiss-cpu>=1.8"]
 
 [project.scripts]
 edp = "edp.cli:main"
