@@ -1,8 +1,8 @@
 name: Deploy
 description: >
   Deploy one image tag to staging or production and return the URL to smoke
-  test. Hugging Face Spaces when hf-token is set (free, no payment card),
-  otherwise the image runs on the GitHub runner.
+  test. Hugging Face Spaces when both hf-token and hf-user are set (Docker
+  Spaces need a paid PRO plan), otherwise the image runs on the GitHub runner.
 
 inputs:
   environment:
@@ -32,11 +32,11 @@ runs:
         password: ${{ inputs.registry-password }}
 
     # ---- Hugging Face Spaces ----------------------------------------------
-    - if: inputs.hf-token != ''
+    - if: inputs.hf-token != '' && inputs.hf-user != ''
       uses: actions/setup-python@v5
       with:
         python-version: "3.12"
-    - if: inputs.hf-token != ''
+    - if: inputs.hf-token != '' && inputs.hf-user != ''
       id: hf
       shell: bash
       env:
@@ -51,7 +51,7 @@ runs:
         echo "SMOKE_TIMEOUT=900" >> "$GITHUB_ENV"
 
     # ---- No hosting configured: run the image on the runner ---------------
-    - if: inputs.hf-token == ''
+    - if: inputs.hf-token == '' || inputs.hf-user == ''
       id: runner
       shell: bash
       run: |

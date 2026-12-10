@@ -6,7 +6,8 @@ that image. Usage (in GitHub Actions, HF_TOKEN in the environment):
 
     python scripts/deploy_hf_space.py --space <user>/edp-staging --image ghcr.io/...:sha-<commit>
 
-Prints the Space's public URL. Free CPU Spaces need no payment card.
+Prints the Space's public URL. Not used now: since 2026 Hugging Face requires a
+PRO subscription to host Docker Spaces, even on free CPU hardware.
 """
 
 from __future__ import annotations

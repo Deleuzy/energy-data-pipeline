@@ -6,10 +6,9 @@ name: CD
 # "production" GitHub environment (required reviewer).
 #
 # Deploy target (.github/actions/deploy):
-#   * Hugging Face Spaces edp-staging and edp-production (free CPU, no payment
-#     card) when the repository secret HF_TOKEN and variable HF_USER are set.
-#   * Otherwise the image is started on the GitHub runner and smoke tested
-#     there. After its smoke test passes, production also moves the :production tag in GHCR.
+#   * Now: the image is started on the GitHub runner and smoke tested there.
+#   * Optional: Hugging Face Spaces edp-staging and edp-production when the
+#     secret HF_TOKEN and variable HF_USER are set (Docker Spaces need HF PRO). After its smoke test passes, production also moves the :production tag in GHCR.
 
 on:
   push:
