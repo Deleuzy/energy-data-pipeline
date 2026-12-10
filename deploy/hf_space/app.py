@@ -1,8 +1,8 @@
 """Hugging Face Space entry point (Gradio SDK).
 
 Docker Spaces need a paid plan, so the Space runs the same git commit as the
-Docker image instead: it seeds the sample database, then serves the same
-FastAPI app on port 7860 with a small Gradio page at /ui for the RAG endpoint.
+Docker image instead: it seeds the sample database, starts a small Gradio page
+for the RAG endpoint on port 7860 and serves the same FastAPI routes next to it.
 """
 
 import os
@@ -29,7 +29,6 @@ if not Path(os.environ["EDP_DB"]).exists():
 import gradio as gr  # noqa: E402
 import spaces  # noqa: E402  (preinstalled on Hugging Face)
 import uvicorn  # noqa: E402
-from fastapi.responses import RedirectResponse  # noqa: E402
 
 from edp import api  # noqa: E402
 from edp.rag.answer import answer  # noqa: E402
@@ -51,20 +50,23 @@ def ask(question: str) -> str:
 
 with gr.Blocks(title="Energinet data docs") as demo:
     gr.Markdown(f"### Ask about Energinet's open datasets (version `{os.environ['APP_VERSION'][:7]}`)\n"
-                "API docs: [/docs](/docs). Source: github.com/Deleuzy/energy-data-pipeline")
+                "API: /health, /intensity, /quality, /dashboard, POST /ask. "
+                "Source: github.com/Deleuzy/energy-data-pipeline")
     q = gr.Textbox(label="Question (Danish or English)")
     out = gr.Textbox(label="Answer", lines=10)
     q.submit(ask, q, out)
     gr.Button("Ask").click(ask, q, out)
 
 
-@api.app.get("/", include_in_schema=False)
-def root():
-    return RedirectResponse("/ui")
-
-
-app = gr.mount_gradio_app(api.app, demo, path="/ui")
+API_PATHS = {"/health", "/intensity", "/quality", "/scope2", "/dashboard", "/ask"}
 
 if __name__ == "__main__":
     api.get_retriever()  # load the model before taking traffic
-    uvicorn.run(app, host="0.0.0.0", port=7860)
+    # Start through Gradio's own launcher: on ZeroGPU hardware this is where
+    # Hugging Face checks for the GPU function. Then put the API routes in front
+    # of Gradio's, so /health, /ask and the rest answer as in the Docker image.
+    demo.queue().launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True)
+    for route in api.app.router.routes:
+        if getattr(route, "path", None) in API_PATHS:
+            demo.app.router.routes.insert(0, route)
+    demo.block_thread()
