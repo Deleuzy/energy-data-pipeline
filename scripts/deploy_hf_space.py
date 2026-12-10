@@ -1,56 +1,67 @@
-"""Deploy one image tag to a Hugging Face Space (Docker SDK).
+"""Deploy one git commit to a Hugging Face Space (Gradio SDK).
 
-The Space holds only a README (Space settings) and a one-line Dockerfile that
-points at the image already built and tested in GHCR, so the Space runs exactly
-that image. Usage (in GitHub Actions, HF_TOKEN in the environment):
+Docker Spaces need a paid PRO plan, Gradio Spaces on the free tier do not. So
+the Space gets the source of the exact commit that was tested (not the Docker
+image): src/, the RAG corpus, the sample data and deploy/hf_space/app.py,
+which serves the same FastAPI app. Usage (HF_TOKEN in the environment):
 
-    python scripts/deploy_hf_space.py --space <user>/edp-staging --image ghcr.io/...:sha-<commit>
+    python scripts/deploy_hf_space.py --space <user>/edp-staging --version <git sha> [--source .]
 
-Prints the Space's public URL. Not used now: since 2026 Hugging Face requires a
-PRO subscription to host Docker Spaces, even on free CPU hardware.
+The Space must exist (create it once in the HF UI: Gradio, Blank, Free tier).
+Prints the Space's public URL.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import tempfile
+from pathlib import Path
 
-from huggingface_hub import CommitOperationAdd, HfApi
+from huggingface_hub import HfApi
 
 README = """---
 title: Energy data pipeline ({env})
-sdk: docker
-app_port: 8000
+sdk: gradio
+app_file: app.py
 pinned: false
 license: mit
+short_description: Energinet CO2 data API and RAG, deployed by GitHub Actions
 ---
 
-Deployed automatically from https://github.com/Deleuzy/energy-data-pipeline.
-Image: `{image}`. Do not edit here: every release overwrites this Space.
+Deployed automatically from https://github.com/Deleuzy/energy-data-pipeline
+at commit `{version}`. Do not edit here: every release overwrites this Space.
 """
+
+
+def stage(source: Path, version: str, env: str, out: Path) -> None:
+    shutil.copytree(source / "src", out / "src", ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+    shutil.copytree(source / "rag" / "corpus", out / "rag" / "corpus")
+    shutil.copytree(source / "tests" / "fixtures" / "raw", out / "sample" / "raw")
+    shutil.copy(source / "tests" / "fixtures" / "site_small.csv", out / "sample" / "site_small.csv")
+    shutil.copy(source / "examples" / "synthetic_site_hourly.csv", out / "sample" / "synthetic_site_hourly.csv")
+    shutil.copy(source / "deploy" / "hf_space" / "app.py", out / "app.py")
+    shutil.copy(source / "deploy" / "hf_space" / "requirements.txt", out / "requirements.txt")
+    (out / "VERSION").write_text(version + "\n")
+    (out / "README.md").write_text(README.format(env=env, version=version))
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--space", required=True, help="owner/name")
-    p.add_argument("--image", required=True)
+    p.add_argument("--version", required=True, help="git SHA being deployed")
+    p.add_argument("--source", default=".", help="checkout of that commit")
     a = p.parse_args()
 
     api = HfApi(token=os.environ["HF_TOKEN"])
-    # Create the Space only if it is missing (it can also be made by hand once,
-    # in the Hugging Face UI: SDK Docker, hardware CPU basic, which is free).
-    if not api.repo_exists(a.space, repo_type="space"):
-        api.create_repo(a.space, repo_type="space", space_sdk="docker")
     if os.environ.get("GROQ_API_KEY"):
         api.add_space_secret(a.space, "GROQ_API_KEY", os.environ["GROQ_API_KEY"])
     env = a.space.split("/")[1].removeprefix("edp-")
-    api.create_commit(
-        a.space, repo_type="space", commit_message=f"Deploy {a.image}",
-        operations=[
-            CommitOperationAdd("README.md", README.format(env=env, image=a.image).encode()),
-            CommitOperationAdd("Dockerfile", f"FROM {a.image}\n".encode()),
-        ],
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        stage(Path(a.source), a.version, env, Path(tmp))
+        api.upload_folder(repo_id=a.space, repo_type="space", folder_path=tmp,
+                          commit_message=f"Deploy {a.version}", delete_patterns=["*"])
     owner, name = a.space.split("/")
     print(f"https://{owner.lower()}-{name.lower()}.hf.space".replace("_", "-"))
 

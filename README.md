@@ -231,15 +231,19 @@ the old image tag as it is (no rebuild), smoke tests it and records it. It goes
 through the same production approval. `scripts/rollback.sh <git sha>` goes back
 to a specific release.
 
-**Where it runs, honestly.** There is no always on server, because every free
-host I tried needs a paid plan or a payment card for a Docker app (Azure, and
-Hugging Face, which now requires PRO for Docker Spaces). So the deploy step
-(`.github/actions/deploy`) starts the image on the GitHub runner, and the
-staging and production smoke tests run against it there. What makes it
-production is the approval gate and the release record: the approved image gets
-the `:production` tag and a `prod-*` git tag. The same step can deploy to Hugging
-Face Spaces (`scripts/deploy_hf_space.py`) when `HF_TOKEN` and `HF_USER` are set
-on an account with PRO, and to a real host the change is one step.
+**Where it runs, honestly.** Azure and Hugging Face Docker Spaces both need a
+paid account, so the deploy step (`.github/actions/deploy`) uses what is free:
+
+- **Hugging Face Spaces, Gradio SDK, free tier**: `Bogdanovic/edp-staging` and
+  `Bogdanovic/edp-production`, used when the secret `HF_TOKEN` and the variable
+  `HF_USER` are set. `scripts/deploy_hf_space.py` uploads the source of the
+  tested commit, and `deploy/hf_space/app.py` serves the same FastAPI app (plus a
+  small Gradio page at `/ui`). The honest difference from a container host: the
+  Space runs the same commit, not the same image, because it installs its own
+  packages. The smoke test still checks that the commit SHA it reports is the
+  one being released.
+- **The GitHub runner**, when no Hugging Face token is set: the smoke tests start
+  the image on the runner itself.
 
 A passing production release moves the `:production` tag, so
 `docker run -p 8000:8000 ghcr.io/deleuzy/energy-data-pipeline:production` runs
@@ -297,7 +301,7 @@ without a paid account. Each piece has a direct Azure counterpart:
 
 | Here | Azure |
 |---|---|
-| The approved image (`:production`), run on the runner for smoke tests | Azure Container Apps (scale to zero) |
+| Hugging Face Spaces (free tier) / the `:production` image | Azure Container Apps (scale to zero) |
 | GitHub Container Registry | Azure Container Registry |
 | FAISS index plus BM25 with rank fusion | Azure AI Search (vector plus keyword, hybrid with RRF) |
 | multilingual-e5-small embeddings | Azure OpenAI embeddings (text-embedding-3-small) |

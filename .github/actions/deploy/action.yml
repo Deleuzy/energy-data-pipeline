@@ -1,14 +1,21 @@
 name: Deploy
 description: >
   Deploy one image tag to staging or production and return the URL to smoke
-  test. Hugging Face Spaces when both hf-token and hf-user are set (Docker
-  Spaces need a paid PRO plan), otherwise the image runs on the GitHub runner.
+  test. Hugging Face Spaces (Gradio SDK, free tier) when hf-token and hf-user
+  are set: the Space gets the source of the same commit, because Docker Spaces
+  need a paid plan. Otherwise the image runs on the GitHub runner.
 
 inputs:
   environment:
     required: true
   image:
     required: true
+  version:
+    description: Full git SHA being deployed
+    required: true
+  source-dir:
+    description: Checkout of that commit (for the Hugging Face target)
+    default: "."
   hf-token:
     default: ""
   hf-user:
@@ -45,10 +52,10 @@ runs:
       run: |
         pip install -q "huggingface_hub>=0.25"
         url=$(python scripts/deploy_hf_space.py --space "${{ inputs.hf-user }}/edp-${{ inputs.environment }}" \
-              --image "${{ inputs.image }}" | tail -n1)
+              --version "${{ inputs.version }}" --source "${{ inputs.source-dir }}" | tail -n1)
         echo "url=$url" >> "$GITHUB_OUTPUT"
-        # The Space builds from the new Dockerfile; the smoke test waits for it.
-        echo "SMOKE_TIMEOUT=900" >> "$GITHUB_ENV"
+        # The Space installs and restarts; the smoke test waits for the new version.
+        echo "SMOKE_TIMEOUT=1500" >> "$GITHUB_ENV"
 
     # ---- No hosting configured: run the image on the runner ---------------
     - if: inputs.hf-token == '' || inputs.hf-user == ''

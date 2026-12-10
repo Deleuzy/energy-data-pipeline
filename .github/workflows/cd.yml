@@ -6,9 +6,10 @@ name: CD
 # "production" GitHub environment (required reviewer).
 #
 # Deploy target (.github/actions/deploy):
-#   * Now: the image is started on the GitHub runner and smoke tested there.
-#   * Optional: Hugging Face Spaces edp-staging and edp-production when the
-#     secret HF_TOKEN and variable HF_USER are set (Docker Spaces need HF PRO). After its smoke test passes, production also moves the :production tag in GHCR.
+#   * Hugging Face Spaces edp-staging and edp-production (Gradio SDK, free
+#     tier) when the secret HF_TOKEN and variable HF_USER are set. They run the
+#     same commit as the image (Docker Spaces would need a paid plan).
+#   * Otherwise the image is started on the GitHub runner and tested there. After its smoke test passes, production also moves the :production tag in GHCR.
 
 on:
   push:
@@ -86,6 +87,7 @@ jobs:
         with:
           environment: staging
           image: ${{ env.IMAGE }}:${{ needs.build.outputs.tag }}
+          version: ${{ github.sha }}
           hf-token: ${{ secrets.HF_TOKEN }}
           hf-user: ${{ vars.HF_USER }}
           groq-api-key: ${{ secrets.GROQ_API_KEY }}
@@ -114,6 +116,7 @@ jobs:
         with:
           environment: production
           image: ${{ env.IMAGE }}:${{ needs.build.outputs.tag }}
+          version: ${{ github.sha }}
           hf-token: ${{ secrets.HF_TOKEN }}
           hf-user: ${{ vars.HF_USER }}
           groq-api-key: ${{ secrets.GROQ_API_KEY }}

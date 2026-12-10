@@ -3,7 +3,8 @@ name: Rollback
 # Put an earlier, already built image back into production.
 # One command from a laptop:  scripts/rollback.sh
 # (or pick a version:         scripts/rollback.sh <git-sha>)
-# Nothing is rebuilt: the old image tag sha-<git-sha> is deployed as it was.
+# Nothing is rebuilt: the old image tag sha-<git-sha> (or, on Hugging Face,
+# the source of that commit) is deployed as it was.
 
 on:
   workflow_dispatch:
@@ -36,11 +37,18 @@ jobs:
       - name: Check the version
         run: |
           [[ "${{ inputs.version }}" =~ ^[0-9a-f]{40}$ ]] || { echo "version must be a full 40 character git SHA"; exit 1; }
+      - name: Check out the release being restored
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+          path: release
       - id: deploy
         uses: ./.github/actions/deploy
         with:
           environment: production
           image: ${{ env.IMAGE }}:sha-${{ inputs.version }}
+          version: ${{ inputs.version }}
+          source-dir: release
           hf-token: ${{ secrets.HF_TOKEN }}
           hf-user: ${{ vars.HF_USER }}
           groq-api-key: ${{ secrets.GROQ_API_KEY }}
