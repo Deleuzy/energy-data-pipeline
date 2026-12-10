@@ -65,7 +65,8 @@ if __name__ == "__main__":
     # Start through Gradio's own launcher: on ZeroGPU hardware this is where
     # Hugging Face checks for the GPU function. Then put the API routes in front
     # of Gradio's, so /health, /ask and the rest answer as in the Docker image.
-    demo.queue().launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True)
+    demo.queue().launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True,
+                        ssr_mode=False)  # SSR puts a Node server in front of every path
     for route in api.app.router.routes:
         if getattr(route, "path", None) in API_PATHS:
             demo.app.router.routes.insert(0, route)
