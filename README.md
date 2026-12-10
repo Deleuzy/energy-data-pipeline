@@ -177,15 +177,72 @@ Tests (offline, no network):
 .venv/bin/pytest -q
 ```
 
-27 tests cover the fetch cache and pagination, each validation rule, the declared
+28 tests cover the fetch cache and pagination, each validation rule, the declared
 method filter, the scope 2 maths, the full pipeline on the saved real slice, the Dagster
-assets and the API. They pass on Python 3.11 (pandas 2.3) and 3.12 (pandas 3.0). GitHub Actions runs
+assets and the API (including `/health`). They pass on Python 3.11 (pandas 2.3) and 3.12 (pandas 3.0). GitHub Actions runs
 them on both versions (`.github/workflows/ci.yml`).
 
-Docker: `docker build -t edp . && docker run -p 8000:8000 edp` runs one live fetch
-and then serves the API. Built and checked on 2026-10-26: the container ran a live
-fetch (4 flags, same as above), `/quality`, `POST /scope2` and `/dashboard` all
-responded. The container needs internet access at startup.
+Docker: `docker build -t edp . && docker run -p 8000:8000 edp` serves the API at
+once on a small real slice of Energinet data (three hours of 2026-10-13) that is
+baked into the image at build time, so the same image tag always serves the same
+code and data. `docker run -e EDP_LIVE_FETCH=1 -p 8000:8000 edp` fetches a fresh
+14 day window first, as the image did before; that needs internet access and can
+take minutes because the API rate limits. `GET /health` returns the git SHA the
+image was built from.
+
+## How a change reaches production
+
+**CI and CD.** CI (`.github/workflows/ci.yml`) answers "is this change correct?":
+on every push and pull request it runs the tests on Python 3.11 and 3.12. CD
+(`.github/workflows/cd.yml`) answers "can we release it safely?": on every merge
+to `main` it takes the change all the way to production, with one human decision.
+
+The steps of one CD run:
+
+1. **Test.** The test suite runs again on the merged code.
+2. **Build once.** A Docker image is built and pushed to GitHub Container Registry
+   as `ghcr.io/deleuzy/energy-data-pipeline:sha-<git sha>`. The tag is the commit,
+   so it never changes meaning. Staging and production get this same image; it is
+   never rebuilt between them.
+3. **Staging.** The image is deployed to the `staging` environment.
+4. **Smoke test.** `scripts/smoke_test.sh` waits for the app, checks that
+   `/health` reports the expected git SHA (so we know the new build is really the
+   one answering), and that `/intensity`, `/quality` and `/dashboard` work. If it
+   fails, the run stops and production is not touched.
+5. **Approval.** The `production` job uses a GitHub environment with a required
+   reviewer. The run waits until a person presses Approve in the Actions tab.
+6. **Production.** The same image is deployed to production and smoke tested.
+7. **Record.** A git tag `prod-<UTC time>` is put on the commit that is now live.
+   The `prod-*` tags are the production history.
+
+**Rollback** is one command, from a laptop with `gh` logged in:
+
+```bash
+scripts/rollback.sh
+```
+
+It reads the `prod-*` tags, picks the release before the current one and starts
+the Rollback workflow (`.github/workflows/rollback.yml`). That workflow deploys
+the old image tag as it is (no rebuild), smoke tests it and records it. It goes
+through the same production approval. `scripts/rollback.sh <git sha>` goes back
+to a specific release.
+
+**Where it runs, honestly.** The deploy step (`.github/actions/deploy`) has two
+targets:
+
+- **Now: no cloud.** Staging and production smoke tests run the image on the
+  GitHub runner, and "production" means the `:production` tag in GHCR, which the
+  approved release moves to its image. Anyone can run the production build with
+  `docker run -p 8000:8000 ghcr.io/deleuzy/energy-data-pipeline:production`.
+  There is no always on server.
+- **Ready, not switched on: Azure Container Apps.** `infra/main.bicep` and
+  `infra/setup_azure.sh` create a staging and a production app (scale to zero)
+  and an identity that GitHub Actions logs in as through OIDC, so no password is
+  stored. When the repository variable `AZURE_CLIENT_ID` is set, the same
+  workflow deploys to Azure instead. See `infra/README.md`.
+
+No secrets are kept in the repository: pushing images uses the workflow's own
+short lived `GITHUB_TOKEN`, and Azure would use OIDC.
 
 ## Limitations
 

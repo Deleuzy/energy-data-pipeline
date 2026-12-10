@@ -1,0 +1,55 @@
+name: Rollback
+
+# Put an earlier, already built image back into production.
+# One command from a laptop:  scripts/rollback.sh
+# (or pick a version:         scripts/rollback.sh <git-sha>)
+# Nothing is rebuilt: the old image tag sha-<git-sha> is deployed as it was.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Full git SHA of the release to go back to"
+        required: true
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/deleuzy/energy-data-pipeline
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: |
+          [[ "${{ inputs.version }}" =~ ^[0-9a-f]{40}$ ]] || { echo "version must be a full 40 character git SHA"; exit 1; }
+      - id: deploy
+        uses: ./.github/actions/deploy
+        with:
+          environment: production
+          image: ${{ env.IMAGE }}:sha-${{ inputs.version }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          azure-resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Smoke test production
+        run: scripts/smoke_test.sh "${{ steps.deploy.outputs.url }}" "${{ inputs.version }}"
+      - name: Record the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/record_release.sh "${{ inputs.version }}"
