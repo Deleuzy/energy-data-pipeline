@@ -36,7 +36,10 @@ def main() -> None:
     a = p.parse_args()
 
     api = HfApi(token=os.environ["HF_TOKEN"])
-    api.create_repo(a.space, repo_type="space", space_sdk="docker", exist_ok=True)
+    # Create the Space only if it is missing (it can also be made by hand once,
+    # in the Hugging Face UI: SDK Docker, hardware CPU basic, which is free).
+    if not api.repo_exists(a.space, repo_type="space"):
+        api.create_repo(a.space, repo_type="space", space_sdk="docker")
     if os.environ.get("GROQ_API_KEY"):
         api.add_space_secret(a.space, "GROQ_API_KEY", os.environ["GROQ_API_KEY"])
     env = a.space.split("/")[1].removeprefix("edp-")
