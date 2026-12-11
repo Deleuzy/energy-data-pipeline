@@ -272,7 +272,7 @@ curl -X POST localhost:8000/ask -H 'content-type: application/json' \
   and dense vectors from `intfloat/multilingual-e5-small` in a FAISS index, so a
   Danish question finds an English passage. The two rankings are merged with
   reciprocal rank fusion. No re-ranker: the eval below did not need one.
-- **Answer.** With `GROQ_API_KEY` set, a free Groq model (`llama-3.1-8b-instant`)
+- **Answer.** With `GROQ_API_KEY` set, a free Groq model (`llama-3.3-70b-versatile` by default; if Groq has retired it, the app picks one it still serves)
   writes a short answer from the retrieved chunks only and cites them as [1], [2].
   Without a key the endpoint returns the passages and says that no model was used
   (`"mode": "retrieval_only"`).
@@ -305,7 +305,7 @@ without a paid account. Each piece has a direct Azure counterpart:
 | GitHub Container Registry | Azure Container Registry |
 | FAISS index plus BM25 with rank fusion | Azure AI Search (vector plus keyword, hybrid with RRF) |
 | multilingual-e5-small embeddings | Azure OpenAI embeddings (text-embedding-3-small) |
-| Groq `llama-3.1-8b-instant` | Azure OpenAI chat model, via Azure AI Foundry |
+| Groq (`llama-3.3-70b-versatile`, or another model Groq still serves) | Azure OpenAI chat model, via Azure AI Foundry |
 | GitHub repository secrets | Azure Key Vault, and GitHub OIDC federated login instead of a stored key |
 | GitHub environments with a required reviewer | the same, or Azure DevOps environment approvals |
 

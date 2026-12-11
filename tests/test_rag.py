@@ -62,6 +62,8 @@ def test_ask_with_llm_passes_numbered_sources(retriever, monkeypatch):
     sent = {}
 
     class Resp:
+        status_code = 200
+        text = ""
         def raise_for_status(self): ...
         def json(self): return {"choices": [{"message": {"content": "At 15:00 [1]."}}]}
 
@@ -90,3 +92,34 @@ def test_ask_falls_back_when_llm_fails(retriever, monkeypatch):
     monkeypatch.setattr(answer.requests, "post", broken_post)
     body = TestClient(api.app).post("/ask", json={"question": "When is the CO2 prognosis released?"}).json()
     assert body["mode"] == "retrieval_only" and body["citations"]
+
+
+def test_ask_switches_model_when_retired(retriever, monkeypatch):
+    calls = []
+
+    class Resp:
+        def __init__(self, status, body):
+            self.status_code, self._body, self.text = status, body, str(body)
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise answer.requests.HTTPError(response=self)
+        def json(self): return self._body
+
+    def fake_post(url, headers, json, timeout):
+        calls.append(json["model"])
+        if json["model"] == "old-model":
+            return Resp(400, {"error": {"message": "The model old-model has been decommissioned"}})
+        return Resp(200, {"choices": [{"message": {"content": "Kl. 15 [1]."}}]})
+
+    def fake_get(url, headers, timeout):
+        return Resp(200, {"data": [{"id": "llama-3.1-8b-instant"}]})
+
+    monkeypatch.setattr(api, "_retriever", retriever)
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    monkeypatch.setattr(answer, "GROQ_MODEL", "old-model")
+    monkeypatch.setattr(answer, "_model_in_use", None)
+    monkeypatch.setattr(answer.requests, "post", fake_post)
+    monkeypatch.setattr(answer.requests, "get", fake_get)
+    body = TestClient(api.app).post("/ask", json={"question": "Hvornår kommer prognosen?"}).json()
+    assert body["mode"] == "llm" and body["model"] == "llama-3.1-8b-instant"
+    assert calls == ["old-model", "llama-3.1-8b-instant"]
